@@ -12,7 +12,7 @@ jobs:
 
     defaults:
       run:
-        working-directory: app_bichos
+        working-directory: app
 
     steps:
       - name: Descargar codigo
@@ -35,6 +35,16 @@ jobs:
           test -f pubspec.yaml
           test -d ios/Runner.xcodeproj
           echo "Proyecto encontrado"
+
+      - name: Configurar Firebase
+        env:
+          FIREBASE_OPTIONS_DART: ${{ secrets.FIREBASE_OPTIONS_DART }}
+        run: |
+          if [ -z "$FIREBASE_OPTIONS_DART" ]; then
+            echo "::error::Configura el secreto FIREBASE_OPTIONS_DART con el contenido de app/lib/firebase_options.dart."
+            exit 1
+          fi
+          printf '%s\n' "$FIREBASE_OPTIONS_DART" > lib/firebase_options.dart
 
       - name: Instalar dependencias
         run: flutter pub get

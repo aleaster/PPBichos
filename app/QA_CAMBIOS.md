@@ -2,9 +2,9 @@
 
 ## Preparación local
 
-1. Desde `ProyectoBichos`, usa el entorno Python del backend con FastAPI, Uvicorn, Firebase Admin, Motor, asyncpg, SPARQLWrapper y las dependencias del modelo YOLO/TFLite. Mantén disponibles MongoDB, PostgreSQL con PostGIS y Fuseki. Usa bases y credenciales de QA.
+1. Desde `backend`, usa el entorno Python del backend con FastAPI, Uvicorn, Firebase Admin, Motor, asyncpg, SPARQLWrapper y las dependencias del modelo YOLO/TFLite. Mantén disponibles MongoDB, PostgreSQL con PostGIS y Fuseki. Usa bases y credenciales de QA.
 2. Define `BICHOS_MONGO_URI`, `BICHOS_POSTGRES_URI` y `GOOGLE_APPLICATION_CREDENTIALS` en el entorno del proceso. El último valor es la ruta al JSON de la cuenta de servicio del proyecto Firebase de QA. Inicia FastAPI con `python -m uvicorn Main:app --host 0.0.0.0 --port 8001`.
-3. Configura FlutterFire y los archivos nativos de Firebase para el mismo proyecto de QA. Desde `app_bichos`, ejecuta `flutter pub get` y `flutter run -d <device-id> --dart-define=BICHOS_API_URL=http://10.0.2.2:8001/api` para un emulador Android. En un dispositivo físico usa la dirección accesible del equipo y en un entorno compartido usa el endpoint HTTPS. Para iOS, compila en macOS con CocoaPods y un dispositivo compatible con iOS 15 o posterior. En Windows, Flutter requiere permisos de enlaces simbólicos para resolver los plugins.
+3. Configura FlutterFire y los archivos nativos de Firebase para el mismo proyecto de QA. Desde `app`, ejecuta `flutter pub get` y `flutter run -d <device-id> --dart-define=BICHOS_API_URL=http://10.0.2.2:8001/api` para un emulador Android. En un dispositivo físico usa la dirección accesible del equipo y en un entorno compartido usa el endpoint HTTPS. Para iOS, compila en macOS con CocoaPods y un dispositivo compatible con iOS 15 o posterior. En Windows, Flutter requiere permisos de enlaces simbólicos para resolver los plugins.
 
 ## Casos de prueba
 
@@ -25,16 +25,16 @@ La pantalla de contraseña nueva se abre en el navegador mediante el controlador
 
 ## Comprobaciones automáticas
 
-- En `app_bichos`, ejecuta `flutter test`.
-- En `ProyectoBichos`, ejecuta `python -m unittest discover -s tests`.
+- En `app`, ejecuta `flutter test`.
+- En `backend`, ejecuta `python -m unittest discover -s tests`.
 
 ## Archivos modificados o creados
 
-Rutas desde `ProyectoBichos`.
+Rutas desde la raíz del proyecto.
 
-- Backend y pruebas de aislamiento de datos. `Main.py`, `tests/test_consolidated_reports.py`.
-- Dependencias y compilación. `app_bichos/pubspec.yaml`, `app_bichos/pubspec.lock`, `app_bichos/android/app/build.gradle.kts`, `app_bichos/ios/Podfile`, `app_bichos/ios/Flutter/Debug.xcconfig`, `app_bichos/ios/Flutter/Release.xcconfig`, `app_bichos/ios/Runner.xcodeproj/project.pbxproj`.
-- Autenticación y preferencias en `app_bichos/lib/`. `main.dart`, `auth_feedback.dart`, `login_screen.dart`, `register_screen.dart`, `password_recovery_screen.dart`, `preferences.dart`, `ui_components.dart`.
-- Registros y navegación en `app_bichos/lib/`. `api_config.dart`, `home_screen.dart`, `bitacoras_screen.dart`, `detalle_bitacora_screen.dart`, `registros_unitarios_screen.dart`, `species_report_view.dart`, `report_photo.dart`, `consolidated_reports_screen.dart`, `offline/local_reports_screen.dart`, `offline/notebook_store.dart`, `offline/offline_reports.dart`, `offline/sync_screen.dart`, `onboarding/interactive_tour.dart`.
-- Pruebas Flutter en `app_bichos/test/`. `widget_test.dart`, `species_report_view_test.dart`, `sync_screen_test.dart`, `interactive_tour_test.dart`.
-- Esta guía. `app_bichos/QA_CAMBIOS.md`.
+- Backend y pruebas de aislamiento de datos. `backend/Main.py`, `backend/tests/test_consolidated_reports.py`.
+- Dependencias y compilación. `app/pubspec.yaml`, `app/pubspec.lock`, `app/android/app/build.gradle.kts`, `app/ios/Podfile`, `app/ios/Flutter/Debug.xcconfig`, `app/ios/Flutter/Release.xcconfig`, `app/ios/Runner.xcodeproj/project.pbxproj`.
+- Autenticación y preferencias en `app/lib/`. `main.dart`, `auth_feedback.dart`, `login_screen.dart`, `register_screen.dart`, `password_recovery_screen.dart`, `preferences.dart`, `ui_components.dart`.
+- Registros y navegación en `app/lib/`. `api_config.dart`, `home_screen.dart`, `bitacoras_screen.dart`, `detalle_bitacora_screen.dart`, `registros_unitarios_screen.dart`, `species_report_view.dart`, `report_photo.dart`, `consolidated_reports_screen.dart`, `offline/local_reports_screen.dart`, `offline/notebook_store.dart`, `offline/offline_reports.dart`, `offline/sync_screen.dart`, `onboarding/interactive_tour.dart`.
+- Pruebas Flutter en `app/test/`. `widget_test.dart`, `species_report_view_test.dart`, `sync_screen_test.dart`, `interactive_tour_test.dart`.
+- Esta guía. `app/QA_CAMBIOS.md`.

@@ -1,8 +1,10 @@
+from pathlib import Path
+
 import gradio as gr
 from ultralytics import YOLO
 
 # 1. Cargar tu modelo exportado
-model = YOLO('ModeloIA/best_int8.tflite')
+model = YOLO(str(Path(__file__).resolve().parent / "ModeloIA" / "best_int8.tflite"))
 
 def analizar_bicho(ruta_imagen):
     # 2. Realizar la predicción recibiendo la ruta original del archivo

@@ -18,6 +18,7 @@ from typing import Optional
 from datetime import datetime, timezone
 import traceback
 import os
+from pathlib import Path
 from fastapi import BackgroundTasks
 
 app = FastAPI(title="API Backend Bichos")
@@ -34,11 +35,14 @@ security = HTTPBearer()
 
 # --- INICIALIZACIÓN DE SERVICIOS ---
 # 1. Firebase Auth
-cred = credentials.Certificate(os.getenv("GOOGLE_APPLICATION_CREDENTIALS", "claves/firebase-adminsdk.json"))
+BASE_DIR = Path(__file__).resolve().parent
+cred = credentials.Certificate(
+    os.getenv("GOOGLE_APPLICATION_CREDENTIALS", str(BASE_DIR / "claves" / "firebase-adminsdk.json"))
+)
 firebase_admin.initialize_app(cred)
 
 # 2. Modelo de Inteligencia Artificial
-model = YOLO('ModeloIA/best_int8.tflite')
+model = YOLO(str(BASE_DIR / "ModeloIA" / "best_int8.tflite"))
 
 # 3. Apache Jena Fuseki
 fuseki = SPARQLWrapper("http://localhost:3030/BDBichos/update")

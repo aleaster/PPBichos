@@ -47,7 +47,7 @@ elimina la foto local y se conservan los metadatos para el historial.
 
 ## Backend y despliegue
 
-Actualizar también `ProyectoBichos/Main.py` en el servidor antes de distribuir
+Actualizar también `backend/Main.py` en el servidor antes de distribuir
 el cliente. No se ha desplegado desde este entorno.
 El campo multipart `id_cliente` es estable en los reintentos. El backend deriva
 el ID usando también el UID y serializa el guardado con un bloqueo transaccional
@@ -68,8 +68,8 @@ https://pub.dev/packages/path_provider
 
 ## Validación
 
-Desde `app_bichos`: `flutter test`.
-Desde `ProyectoBichos`: `python -m unittest discover -s tests`.
+Desde `app`: `flutter test`.
+Desde `backend`: `python -m unittest discover -s tests`.
 Las pruebas de backend usan dobles de bases de datos; no arrancan YOLO ni servicios externos.
 
 Prueba de aceptación en dispositivo:
