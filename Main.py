@@ -1,8 +1,9 @@
-from fastapi import FastAPI, UploadFile, File, Form, Depends, HTTPException
+from fastapi import FastAPI, UploadFile, File, Form, Depends, HTTPException, Query
 from fastapi.security import HTTPBearer, HTTPAuthorizationCredentials
 from fastapi.middleware.cors import CORSMiddleware
 from firebase_admin import auth, credentials
 import firebase_admin
+from bson import ObjectId
 from motor.motor_asyncio import AsyncIOMotorClient
 import asyncpg
 from SPARQLWrapper import SPARQLWrapper, JSON
@@ -10,10 +11,13 @@ from ultralytics import YOLO
 import cv2
 import numpy as np
 import uuid
+import hashlib
+import re
 import base64
 from typing import Optional
-from datetime import datetime
+from datetime import datetime, timezone
 import traceback
+import os
 from fastapi import BackgroundTasks
 
 app = FastAPI(title="API Backend Bichos")
@@ -30,7 +34,7 @@ security = HTTPBearer()
 
 # --- INICIALIZACIÓN DE SERVICIOS ---
 # 1. Firebase Auth
-cred = credentials.Certificate("claves/firebase-adminsdk.json")
+cred = credentials.Certificate(os.getenv("GOOGLE_APPLICATION_CREDENTIALS", "claves/firebase-adminsdk.json"))
 firebase_admin.initialize_app(cred)
 
 # 2. Modelo de Inteligencia Artificial
@@ -48,11 +52,11 @@ async def startup():
     global mongo_client, pg_pool
     
     # Conexión asíncrona a MongoDB Atlas
-    URI_MONGO = "mongodb+srv://BDBichos:bdbichos2026@cluster0.7enzro3.mongodb.net/?appName=Cluster0"
+    URI_MONGO = os.environ["BICHOS_MONGO_URI"]
     mongo_client = AsyncIOMotorClient(URI_MONGO)
     
     # Conexión asíncrona a PostgreSQL local
-    URI_POSTGRES = "postgresql://postgres:25012004@localhost:5432/bichos_BD"
+    URI_POSTGRES = os.environ["BICHOS_POSTGRES_URI"]
     pg_pool = await asyncpg.create_pool(URI_POSTGRES)
     
     print("Conexiones a MongoDB Atlas y PostgreSQL local establecidas correctamente.")
@@ -83,10 +87,14 @@ async def obtener_perfil(usuario: dict = Depends(verificar_token)):
 async def crear_bitacora(
     nombre: str = Form(...),
     descripcion: Optional[str] = Form(""),
+    id_cliente: Optional[str] = Form(None),
     usuario: dict = Depends(verificar_token)
 ):
     uid_usuario = usuario['uid']
-    id_bitacora = f"bitacora_{str(uuid.uuid4())[:8]}"
+    if id_cliente is not None and not re.fullmatch(r"[a-f0-9]{48}", id_cliente):
+        raise HTTPException(status_code=422, detail="id_cliente invalido")
+    key = hashlib.sha256(f"{uid_usuario}:{id_cliente}".encode()).hexdigest()
+    id_bitacora = f"bitacora_{key}" if id_cliente else f"bitacora_{str(uuid.uuid4())[:8]}"
     
     db_mongo = mongo_client.bichos_db
     nueva_bitacora = {
@@ -97,7 +105,12 @@ async def crear_bitacora(
         "fecha_creacion": datetime.now().isoformat() # Genera la fecha exacta del sistema
     }
     
-    await db_mongo.bitacoras.insert_one(nueva_bitacora)
+    if id_cliente:
+        await db_mongo.bitacoras.update_one(
+            {"_id": id_bitacora}, {"$setOnInsert": nueva_bitacora}, upsert=True,
+        )
+    else:
+        await db_mongo.bitacoras.insert_one(nueva_bitacora)
     return {"exito": True, "id_bitacora": id_bitacora, "mensaje": "Bitácora creada"}
 
 @app.get("/api/bitacoras")
@@ -208,11 +221,54 @@ async def reportar_bicho(
     descripcion: str = Form(""),
     imagen: UploadFile = File(...),
     id_bitacora: Optional[str] = Form(None),
+    id_cliente: Optional[str] = Form(None),
+    fecha_creacion: Optional[datetime] = Form(None),
     usuario: dict = Depends(verificar_token)
+):
+    if id_cliente is not None and not re.fullmatch(r"[a-f0-9]{48}", id_cliente):
+        raise HTTPException(status_code=422, detail="id_cliente invalido")
+    if fecha_creacion is not None and fecha_creacion.utcoffset() is None:
+        raise HTTPException(status_code=422, detail="fecha_creacion requiere zona horaria")
+    # The owner is part of the key. PostgreSQL serializes retries across workers.
+    key = hashlib.sha256(f"{usuario['uid']}:{id_cliente or uuid.uuid4()}".encode()).hexdigest()
+    id_reporte = f"reporte_{key}"
+    async with pg_pool.acquire() as conn:
+        async with conn.transaction():
+            await conn.execute("SELECT pg_advisory_xact_lock(hashtext($1))", id_reporte)
+            return await _guardar_reporte(
+                conn, background_tasks, id_reporte, latitud, longitud, altura,
+                clima, nombre_sitio, nombre_comun, descripcion, imagen,
+                id_bitacora, usuario, fecha_creacion,
+            )
+
+
+async def _guardar_reporte(
+    conn, background_tasks, id_reporte, latitud, longitud, altura, clima,
+    nombre_sitio, nombre_comun, descripcion, imagen, id_bitacora, usuario,
+    fecha_creacion=None,
 ):
     uid_usuario = usuario['uid']
     uid_limpio = "".join(c for c in uid_usuario if c.isalnum())
-    id_reporte = f"reporte_{str(uuid.uuid4())[:8]}"
+
+    db_mongo = mongo_client.bichos_db
+    existing = await db_mongo.reportes.find_one({"id_reporte": id_reporte, "uid_usuario": uid_usuario})
+    spatial = await conn.fetchval(
+        "SELECT id_reporte FROM reportes_espaciales WHERE id_reporte = $1", id_reporte,
+    )
+    if existing and spatial:
+        # A lost HTTP response must not create another report. Re-run unfinished
+        # enrichment after a process restart; its updates target the same ID.
+        if existing.get('bicho_ia') == 'Analizando...':
+            background_tasks.add_task(
+                procesar_ia_segundo_plano,
+                base64.b64decode(existing['imagen_base64']), id_reporte, uid_limpio,
+                existing.get('id_bitacora'), existing.get('nombre_sitio', ''),
+                existing.get('nombre_comun', ''), existing.get('descripcion', ''),
+            )
+        return {"exito": True, "id_reporte": id_reporte, "id_bitacora": existing.get('id_bitacora')}
+    # Recover a Mongo write left behind by a crash before the SQL commit.
+    if existing:
+        await db_mongo.reportes.delete_one({"id_reporte": id_reporte, "uid_usuario": uid_usuario})
 
     try:
         contents = await imagen.read()
@@ -221,7 +277,10 @@ async def reportar_bicho(
         raise HTTPException(status_code=500, detail=f"Error al procesar la imagen: {str(e)}")
 
     # 1. MONGODB (Se guarda inmediatamente con estado "Analizando...")
-    db_mongo = mongo_client.bichos_db
+    fecha_guardada = existing.get("fecha_creacion") if existing else None
+    if not fecha_guardada:
+        fecha = fecha_creacion if fecha_creacion is not None else datetime.now(timezone.utc)
+        fecha_guardada = fecha.astimezone(timezone.utc).isoformat()
     try:
         await db_mongo.reportes.insert_one({
             "id_reporte": id_reporte,
@@ -231,7 +290,8 @@ async def reportar_bicho(
             "nombre_sitio": nombre_sitio,
             "nombre_comun": nombre_comun,
             "descripcion": descripcion,
-            "imagen_base64": imagen_base64 
+            "imagen_base64": imagen_base64,
+            "fecha_creacion": fecha_guardada,
         })
     except Exception as e:
         print("--- ERROR EN FASE MONGODB ---")
@@ -241,8 +301,7 @@ async def reportar_bicho(
 
     # 2. POSTGIS
     try:
-        async with pg_pool.acquire() as conn:
-            await conn.execute('''
+        await conn.execute('''
                 INSERT INTO reportes_espaciales (id_reporte, uid_usuario, id_bitacora, altura, clima, geom)
                 VALUES ($1, $2, $3, $4, $5, ST_SetSRID(ST_MakePoint($6, $7), 4326))
             ''', id_reporte, uid_usuario, id_bitacora, altura, clima, longitud, latitud)
@@ -295,14 +354,27 @@ async def obtener_bichos_cercanos(lat: float, lon: float, radio_metros: int = 10
         
     return {"exito": True, "data": resultados}
 
+def _completar_fecha_creacion(doc: dict):
+    mongo_id = doc.get("_id")
+    if not doc.get("fecha_creacion") and isinstance(mongo_id, ObjectId):
+        doc["fecha_creacion"] = mongo_id.generation_time.isoformat()
+
+
 @app.get("/api/reportes/bitacora/{id_bitacora}")
-async def listar_reportes_por_bitacora(id_bitacora: str, usuario: dict = Depends(verificar_token)):
+async def listar_reportes_por_bitacora(
+    id_bitacora: str,
+    usuario: dict = Depends(verificar_token),
+    limite: Optional[int] = Query(None, ge=1, le=10),
+):
     uid_usuario = usuario['uid']
     db_mongo = mongo_client.bichos_db
     
     cursor = db_mongo.reportes.find({"uid_usuario": uid_usuario, "id_bitacora": id_bitacora})
+    if limite is not None:
+        cursor = cursor.sort("_id", -1).limit(limite)
     reportes = []
     async for doc in cursor:
+        _completar_fecha_creacion(doc)
         doc['_id'] = str(doc['_id'])
         
         # --- NUEVO: Extraer coordenadas y altura desde PostgreSQL ---
@@ -321,13 +393,19 @@ async def listar_reportes_por_bitacora(id_bitacora: str, usuario: dict = Depends
     return {"exito": True, "data": reportes}
 
 @app.get("/api/reportes/unitarios")
-async def listar_reportes_unitarios(usuario: dict = Depends(verificar_token)):
+async def listar_reportes_unitarios(
+    usuario: dict = Depends(verificar_token),
+    limite: Optional[int] = Query(None, ge=1, le=10),
+):
     uid_usuario = usuario['uid']
     db_mongo = mongo_client.bichos_db
     
     cursor = db_mongo.reportes.find({"uid_usuario": uid_usuario, "id_bitacora": None})
+    if limite is not None:
+        cursor = cursor.sort("_id", -1).limit(limite)
     reportes = []
     async for doc in cursor:
+        _completar_fecha_creacion(doc)
         doc['_id'] = str(doc['_id'])
         
         # --- NUEVO: Extraer coordenadas y altura desde PostgreSQL ---
@@ -345,6 +423,73 @@ async def listar_reportes_unitarios(usuario: dict = Depends(verificar_token)):
         reportes.append(doc)
         
     return {"exito": True, "data": reportes}
+
+@app.get("/api/reportes/consolidado")
+async def listar_consolidado(
+    q: str = Query("", max_length=120),
+    tipo: str = Query("todos", pattern="^(todos|unitario|bitacora)$"),
+    cursor: Optional[str] = Query(None, min_length=24, max_length=24),
+    limite: int = Query(25, ge=1, le=50),
+    usuario: dict = Depends(verificar_token),
+):
+    """Page through the signed-in user's reports without transferring image data."""
+    uid = usuario["uid"]
+    filtro = {"uid_usuario": uid}
+    if cursor:
+        if not ObjectId.is_valid(cursor):
+            raise HTTPException(status_code=400, detail="Cursor inválido")
+        filtro["_id"] = {"$lt": ObjectId(cursor)}
+    if tipo == "unitario":
+        filtro["id_bitacora"] = None
+    elif tipo == "bitacora":
+        filtro["id_bitacora"] = {"$exists": True, "$ne": None}
+    if q.strip():
+        term = {"$regex": re.escape(q.strip()), "$options": "i"}
+        filtro["$or"] = [
+            {field: term} for field in (
+                "id_reporte", "id_bitacora", "bicho_ia",
+                "nombre_comun", "nombre_sitio", "descripcion",
+            )
+        ]
+    docs = await (
+        mongo_client.bichos_db.reportes.find(filtro, {"imagen_base64": 0})
+        .sort("_id", -1).limit(limite + 1).to_list(length=limite + 1)
+    )
+    page = docs[:limite]
+    next_cursor = str(page[-1]["_id"]) if len(docs) > limite else None
+    return {"data": await _completar_registros(page, uid), "next_cursor": next_cursor}
+
+
+@app.get("/api/reportes/consolidado/{id_reporte}")
+async def obtener_registro_consolidado(id_reporte: str, usuario: dict = Depends(verificar_token)):
+    uid = usuario["uid"]
+    doc = await mongo_client.bichos_db.reportes.find_one(
+        {"uid_usuario": uid, "id_reporte": id_reporte}
+    )
+    if doc is None:
+        raise HTTPException(status_code=404, detail="Registro no encontrado")
+    return {"data": (await _completar_registros([doc], uid))[0]}
+
+
+async def _completar_registros(docs: list[dict], uid: str) -> list[dict]:
+    if not docs:
+        return []
+    async with pg_pool.acquire() as conn:
+        rows = await conn.fetch(
+            """SELECT id_reporte, ST_Y(geom) AS latitud, ST_X(geom) AS longitud,
+                      altura, clima
+               FROM reportes_espaciales
+               WHERE uid_usuario = $1 AND id_reporte::text = ANY($2::text[])""",
+            uid, [doc["id_reporte"] for doc in docs],
+        )
+    spatial = {str(row["id_reporte"]): dict(row) for row in rows}
+    for doc in docs:
+        doc.update(spatial.get(doc["id_reporte"], {}))
+        _completar_fecha_creacion(doc)
+        doc.pop("_id", None)
+        doc.pop("uid_usuario", None)
+    return docs
+
 
 @app.get("/api/detalle-bicho/{nombre_cientifico}")
 async def obtener_detalle_semantico(
@@ -454,8 +599,11 @@ async def eliminar_bitacora(id_bitacora: str, usuario: dict = Depends(verificar_
         
     # 2. Convertir reportes a unitarios en MongoDB
     await db_mongo.reportes.update_many(
-        {"id_bitacora": id_bitacora}, 
-        {"$set": {"id_bitacora": None}}
+        {"id_bitacora": id_bitacora, "uid_usuario": uid_usuario},
+        {"$set": {
+            "id_bitacora": None,
+            "fecha_modificacion": datetime.now(timezone.utc).isoformat(),
+        }},
     )
     
     # 3. Convertir reportes a unitarios en PostGIS
@@ -517,7 +665,8 @@ async def actualizar_reporte(
             "nombre_comun": nombre_comun,
             "descripcion": descripcion,
             "id_bitacora": id_bitacora,
-            "clima": clima
+            "clima": clima,
+            "fecha_modificacion": datetime.now(timezone.utc).isoformat(),
         }}
     )
     if resultado.matched_count == 0:

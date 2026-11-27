@@ -1,4 +1,4 @@
-name: app_bichos
+﻿name: app_bichos
 description: "A new Flutter project."
 # The following line prevents the package from being accidentally published to
 # pub.dev using `flutter pub publish`. This is preferred for private packages.
@@ -31,11 +31,16 @@ dependencies:
   flutter:
     sdk: flutter
 
+  flutter_localizations:
+    sdk: flutter
+  shared_preferences: ^2.5.5
+
   # The following adds the Cupertino Icons font to your application.
   # Use with the CupertinoIcons class for iOS style icons.
   cupertino_icons: ^1.0.8
   firebase_core: ^4.15.0
   firebase_auth: ^6.7.0
+  path_provider: ^2.1.6
   http: ^1.6.0
   image_picker: ^1.2.3
   geolocator: ^14.0.3
@@ -63,6 +68,8 @@ flutter:
   # included with your application, so that you can use the icons in
   # the material Icons class.
   uses-material-design: true
+  assets:
+    - assets/species_detail/
 
   # To add assets to your application, add an assets section, like this:
   # assets:

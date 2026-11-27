@@ -1,1 +1,31 @@
 claves/firebase-adminsdk.json
+
+# Credenciales locales y configuración de Firebase
+.env
+.env.*
+!.env.example
+firebase-adminsdk*.json
+google-services.json
+GoogleService-Info.plist
+/claves/
+/app_bichos/lib/firebase_options.dart
+*.pem
+*.key
+*.p12
+*.pfx
+*.jks
+*.keystore
+key.properties
+
+# Registros y empaquetados que pueden contener credenciales
+/logs.txt
+*.log
+*.apk
+*.ipa
+/ProyectoBichos.rar
+/aplicacion IOS/
+
+__pycache__/
+/.gradio/
+/app_bichos/android/build/
+/app_bichos/backups/
